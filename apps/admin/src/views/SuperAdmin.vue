@@ -63,9 +63,26 @@
             type="danger"
             @click="handleDecommission(scope.row as any)"
           >下架</el-button>
+          <el-button
+            size="small"
+            type="primary"
+            @click="openLeaderboards(scope.row as any)"
+          >排行榜</el-button>
         </template>
       </el-table-column>
     </el-table>
+
+    <el-dialog
+      v-model="leaderboardVisible"
+      :title="`排行榜管理 - ${leaderboardGame?.name || ''}`"
+      width="900px"
+    >
+      <LeaderboardManager
+        v-if="leaderboardGame"
+        :key="leaderboardGame.key"
+        :game-key="leaderboardGame.key"
+      />
+    </el-dialog>
   </div>
 </template>
 
@@ -73,12 +90,20 @@
 import { ref, onMounted } from 'vue'
 import { getGames, approveGame, decommissionGame, type Game, rejectGame } from '../api/game'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import LeaderboardManager from '../components/LeaderboardManager.vue'
 
 const games = ref<Game[]>([])
 const queryParams = ref({
   searchValue: '',
   status: ''
 })
+const leaderboardVisible = ref(false)
+const leaderboardGame = ref<Game | null>(null)
+
+const openLeaderboards = (game: Game) => {
+  leaderboardGame.value = game
+  leaderboardVisible.value = true
+}
 
 const getStatusType = (status: string) => {
   switch (status) {

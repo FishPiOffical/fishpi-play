@@ -5,6 +5,8 @@ import { authenticate } from "../middleware/auth";
 import { FingerTo } from "fishpi";
 import { getConfig } from "../config";
 import { In, Not } from "typeorm";
+import { generateSignSecret } from "../utils/leaderboard";
+import { ensureGameSignSecret } from "../utils/game";
 
 const router = Router();
 router.use(authenticate);
@@ -33,6 +35,9 @@ router.post("/register", async (req: any, res) => {
         domainWhitelist,
         description,
         status: "pending",
+        signSecret: generateSignSecret(),
+        minScore: null,
+        maxScore: null,
         createBy: req.user.username, // Assuming req.user is populated by the authenticate middleware
         createdAt: new Date(),
         updatedAt: new Date()
@@ -77,6 +82,9 @@ router.get("/", async (req: any, res) => {
         }
 
         const games = await gameRepo.find({ where: query });
+        for (const game of games) {
+            await ensureGameSignSecret(game);
+        }
         return res.json(games);
     } else {
         const qb = gameRepo.createQueryBuilder("game");
@@ -97,6 +105,9 @@ router.get("/", async (req: any, res) => {
         }
 
         const games = await qb.getMany();
+        for (const game of games) {
+            await ensureGameSignSecret(game);
+        }
         return res.json(games);
     }
 });

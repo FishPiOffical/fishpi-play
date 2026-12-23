@@ -8,6 +8,9 @@ export class Game {
     status!: "pending" | "approved" | "rejected" | "decommissioned";
     decommissionReason?: string;
     rejectReason?: string;
+    signSecret!: string;
+    minScore?: number | null;
+    maxScore?: number | null;
     createBy!: string;
     createdAt!: Date;
     updatedAt!: Date;

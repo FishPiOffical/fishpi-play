@@ -15,8 +15,12 @@ npm install fishpi-play
 ```typescript
 import { GameSDK } from 'fishpi-play';
 
-const sdk = new GameSDK('your_game_key');
+// 签名密钥可在管理后台的“游戏管理”中查看复制
+const sdk = new GameSDK('your_game_key', 'https://play.adventext.fun', 'your_sign_secret');
 ```
+
+> 平台强制要求 HTTPS/WSS 传输（`localhost` 开发环境除外），默认后端地址为 `https://play.adventext.fun`。
+> 提交排行榜分数必须配置该游戏的签名密钥，未配置或密钥错误会被服务端拒绝。
 
 ### 身份认证
 
@@ -67,12 +71,40 @@ sdk.setAttributes({ status: 'in-game', level: 5 });
 const attrs = sdk.getAttributes();
 ```
 
+### 排行榜
+
+```typescript
+// 提交分数（越大越好，只保留历史最佳；可选 board 与 metadata）
+const result = await sdk.submitScore(1000, {
+    board: 'default',
+    metadata: { level: 3, role: 'mage' },
+});
+console.log(result.updated, result.score);
+
+// 获取排行榜（包含当前玩家名次 myRank）
+const leaderboard = await sdk.getLeaderboard({
+    board: 'default',
+    page: 1,
+    pageSize: 20,
+});
+console.log(leaderboard.total, leaderboard.items, leaderboard.myRank);
+```
+
 ## API 参考
 
 ### `GameSDK`
 
-#### `constructor(gameKey: string, baseUrl?: string)`
-初始化 SDK 实例。`baseUrl` 默认为 `http://play.adventext.fun`。
+#### `constructor(gameKey: string, baseUrl?: string, signSecret?: string)`
+初始化 SDK 实例。`baseUrl` 默认为 `https://play.adventext.fun`，`signSecret` 为管理后台中该游戏的签名密钥。
+
+#### `setSignSecret(signSecret: string): void`
+设置或更新分数提交签名密钥。
+
+#### `submitScore(score: number, options?: SubmitScoreOptions): Promise<SubmitScoreResult>`
+提交排行榜分数。`score` 必须是有限数字且绝对值不超过 `1e12`，越大越好；`options.board` 默认 `"default"`，`options.metadata` 为可选 JSON（序列化后不超过 256 字节）。只有严格更高分才会刷新最佳记录，同分或低分返回当前最佳记录且 `updated` 为 `false`。
+
+#### `getLeaderboard(options?: GetLeaderboardOptions): Promise<LeaderboardResult>`
+获取排行榜。`options.board` 默认 `"default"`，`options.page` 默认 `1`，`options.pageSize` 默认 `20`（上限 `100`）。返回按分数降序（同分先达到者靠前）排列的条目、总数和当前玩家名次 `myRank`（未上榜为 `null`）。
 
 #### `login(redirectUri?: string): Promise<void>`
 跳转至平台登录页面。
@@ -178,6 +210,51 @@ interface OnlineUser extends OnlineClient {
 ```typescript
 interface SendResult {
     sent: number; // 成功发送的连接数量
+}
+```
+
+### `SubmitScoreOptions` / `SubmitScoreResult`
+
+```typescript
+interface SubmitScoreOptions {
+    board?: string;   // 榜单名，默认 default
+    metadata?: any;   // 附加信息（JSON，<= 256 字节）
+}
+
+interface SubmitScoreResult {
+    score: number;    // 当前最佳分数
+    metadata: any;    // 当前最佳记录的附加信息
+    achievedAt: string;
+    updated: boolean; // 本次是否刷新最佳记录
+}
+```
+
+### `LeaderboardItem` / `LeaderboardResult` / `GetLeaderboardOptions`
+
+```typescript
+interface LeaderboardItem {
+    rank: number;
+    userId: string;
+    nickname: string;
+    avatar: string;
+    score: number;
+    metadata: any;
+    achievedAt: string;
+}
+
+interface LeaderboardResult {
+    board: string;
+    total: number;
+    page: number;
+    pageSize: number;
+    items: LeaderboardItem[];
+    myRank: number | null; // 当前玩家名次，未上榜为 null
+}
+
+interface GetLeaderboardOptions {
+    board?: string;
+    page?: number;
+    pageSize?: number;
 }
 ```
 ```

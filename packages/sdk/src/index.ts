@@ -1,5 +1,72 @@
 import ReconnectingWebSocket from 'reconnecting-websocket';
 import { http } from './http';
+import { hmacSha256Hex } from './sign';
+
+/**
+ * 提交分数可选项
+ * @interface SubmitScoreOptions
+ * @property {string} [board] - 榜单名，默认 "default"
+ * @property {any} [metadata] - 可选附加信息（JSON，序列化后不超过 256 字节）
+ */
+export interface SubmitScoreOptions {
+    board?: string;
+    metadata?: any;
+}
+
+/**
+ * 提交分数结果
+ * @interface SubmitScoreResult
+ * @property {number} score - 当前最佳分数
+ * @property {any} metadata - 当前最佳记录的附加信息
+ * @property {string} achievedAt - 达到最佳分数的时间
+ * @property {boolean} updated - 本次提交是否刷新了最佳记录
+ */
+export interface SubmitScoreResult {
+    score: number;
+    metadata: any;
+    achievedAt: string;
+    updated: boolean;
+}
+
+/**
+ * 排行榜条目
+ * @interface LeaderboardItem
+ */
+export interface LeaderboardItem {
+    rank: number;
+    userId: string;
+    nickname: string;
+    avatar: string;
+    score: number;
+    metadata: any;
+    achievedAt: string;
+}
+
+/**
+ * 排行榜查询结果
+ * @interface LeaderboardResult
+ */
+export interface LeaderboardResult {
+    board: string;
+    total: number;
+    page: number;
+    pageSize: number;
+    items: LeaderboardItem[];
+    myRank: number | null;
+}
+
+/**
+ * 排行榜查询可选项
+ * @interface GetLeaderboardOptions
+ * @property {string} [board] - 榜单名，默认 "default"
+ * @property {number} [page] - 页码，默认 1
+ * @property {number} [pageSize] - 每页条数，默认 20，最大 100
+ */
+export interface GetLeaderboardOptions {
+    board?: string;
+    page?: number;
+    pageSize?: number;
+}
 
 /**
  * 用户信息
@@ -86,6 +153,8 @@ export class GameSDK {
     private baseUrl: string;
     /** 当前认证 token，保存在 localStorage 中 */
     private token: string | null = null;
+    /** 分数提交签名密钥 */
+    private signSecret: string | null = null;
     /** 实时连接的 WebSocket 实例（可重连） */
     private ws: ReconnectingWebSocket | null = null;
     /** 存放从服务端同步过来的用户属性 */
@@ -96,11 +165,13 @@ export class GameSDK {
     /**
      * 创建 GameSDK 实例
      * @param {string} gameKey - 游戏的唯一标识
-     * @param {string} [baseUrl=http://play.adventext.fun] - 后端基础地址
+     * @param {string} [baseUrl=https://play.adventext.fun] - 后端基础地址
+     * @param {string} [signSecret] - 分数提交签名密钥（可在管理后台获取）
      */
-    constructor(gameKey: string, baseUrl: string = 'http://play.adventext.fun') {
+    constructor(gameKey: string, baseUrl: string = 'https://play.adventext.fun', signSecret?: string) {
         this.gameKey = gameKey;
         this.baseUrl = baseUrl;
+        this.signSecret = signSecret || null;
         this.token = localStorage.getItem(this.tokenKey);
 
         // 初始化 HTTP 驱动
@@ -196,6 +267,71 @@ export class GameSDK {
     }
 
     /**
+     * 设置分数提交签名密钥
+     * @param {string} signSecret - 管理后台中该游戏的签名密钥
+     */
+    setSignSecret(signSecret: string) {
+        this.signSecret = signSecret || null;
+    }
+
+    /**
+     * 生成一次性的随机数 nonce
+     * @private
+     */
+    private generateNonce(): string {
+        const bytes = new Uint8Array(16);
+        const cryptoObj = (globalThis as any).crypto;
+        if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+            cryptoObj.getRandomValues(bytes);
+        } else {
+            for (let i = 0; i < bytes.length; i++) {
+                bytes[i] = Math.floor(Math.random() * 256);
+            }
+        }
+        return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    /**
+     * 提交排行榜分数（需配置签名密钥）
+     * @param {number} score - 分数，越大越好
+     * @param {SubmitScoreOptions} [options] - 榜单与附加信息选项
+     * @returns {Promise<SubmitScoreResult>} 当前最佳记录
+     */
+    async submitScore(score: number, options: SubmitScoreOptions = {}): Promise<SubmitScoreResult> {
+        if (!this.signSecret) {
+            throw new Error('Sign secret is required for submitting score');
+        }
+        const board = options.board || 'default';
+        const metadata = options.metadata === undefined ? null : options.metadata;
+        const timestamp = Date.now();
+        const nonce = this.generateNonce();
+        const canonical = JSON.stringify([this.gameKey, board, score, metadata, timestamp, nonce]);
+        const signature = hmacSha256Hex(this.signSecret, canonical);
+        return await http.post<SubmitScoreResult>('/api/leaderboard/submit', {
+            board,
+            score,
+            metadata: options.metadata,
+            timestamp,
+            nonce,
+            signature,
+        });
+    }
+
+    /**
+     * 获取排行榜
+     * @param {GetLeaderboardOptions} [options] - 榜单与分页选项
+     * @returns {Promise<LeaderboardResult>} 排行榜数据与当前玩家名次
+     */
+    async getLeaderboard(options: GetLeaderboardOptions = {}): Promise<LeaderboardResult> {
+        const params = new URLSearchParams();
+        if (options.board !== undefined) params.set('board', options.board);
+        if (options.page !== undefined) params.set('page', String(options.page));
+        if (options.pageSize !== undefined) params.set('pageSize', String(options.pageSize));
+        const query = params.toString();
+        return await http.get<LeaderboardResult>(`/api/leaderboard${query ? '?' + query : ''}`);
+    }
+
+    /**
      * 设置并持久化 token
      * @param {string} token - JWT 或会话 token
      */
@@ -236,7 +372,7 @@ export class GameSDK {
      */
     connectRealtime(onMessage?: (data: any) => void) {
         if (!this.token) throw new Error("Need login first");
-        const wsUrl = this.baseUrl.replace('http', 'ws') + `?token=${this.token}`;
+        const wsUrl = this.baseUrl.replace(/^http/, 'ws') + `?token=${this.token}`;
         this.ws = new ReconnectingWebSocket(wsUrl);
         
         this.ws.onmessage = (event) => {

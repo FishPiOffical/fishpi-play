@@ -1,4 +1,6 @@
 import http from 'http';
+import https from 'https';
+import fs from 'fs';
 import dotenv from 'dotenv';
 dotenv.config();
 import express from "express";
@@ -11,9 +13,22 @@ import { responseHandler, errorHandler } from "./middleware/response";
 import path from 'path';
 
 const app = express();
+app.set("trust proxy", true);
 app.use(cors());
 app.use(express.json({ limit: "5mb" }));
 app.use(responseHandler);
+
+// 强制 HTTPS（本地开发地址豁免）
+app.use((req: any, res: any, next: any) => {
+    const host = (req.headers.host || '').split(':')[0].toLowerCase();
+    const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+    const forwarded = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+    const protocol = forwarded || req.protocol;
+    if (!isLocal && protocol !== 'https') {
+        return res.status(403).error("HTTPS required");
+    }
+    next();
+});
 
 app.get("/api/status", (req, res) => {
     res.json({ configured: IS_CONFIGURED });
@@ -24,7 +39,15 @@ app.use(express.static(path.join(__dirname, "public")));
 // 端口监听
 const port = process.env.PORT || 7998;
 
-const server = http.createServer(app);
+const httpsKeyPath = process.env.HTTPS_KEY_PATH;
+const httpsCertPath = process.env.HTTPS_CERT_PATH;
+const useHttps = !!(httpsKeyPath && httpsCertPath);
+const server = useHttps
+    ? https.createServer({
+        key: fs.readFileSync(httpsKeyPath!),
+        cert: fs.readFileSync(httpsCertPath!),
+    }, app)
+    : http.createServer(app);
 server.on('error', (error: any) => {
     if (error.syscall !== 'listen') {
         throw error;
@@ -62,8 +85,12 @@ export { clients } from './ws';
 
 if (IS_CONFIGURED) {
     import('./data-source').then(({ initDataSource }) => initDataSource()
-        .then(() => {
+        .then(async () => {
             console.log("Data Source has been initialized!");
+
+            // 为存量游戏补齐签名密钥
+            const { backfillGameSignSecrets } = await import('./utils/game');
+            await backfillGameSignSecrets();
 
             // 注册 WebSocket 处理
             import('./ws').then(({ registerWebSocketServer }) => registerWebSocketServer(wss));
@@ -76,7 +103,7 @@ if (IS_CONFIGURED) {
 
             // 启动服务器
             server.listen(port, () => {
-                console.log(`Server is running at http://localhost:${port}`);
+                console.log(`Server is running at ${useHttps ? 'https' : 'http'}://localhost:${port}`);
             });
         })
         .catch((error) => console.log(error)));
@@ -108,7 +135,7 @@ if (IS_CONFIGURED) {
     });
 
     server.listen(port, () => {
-        console.log(`Server is running in SETUP MODE at http://localhost:${port}`);
+        console.log(`Server is running in SETUP MODE at ${useHttps ? 'https' : 'http'}://localhost:${port}`);
     });
 }
 

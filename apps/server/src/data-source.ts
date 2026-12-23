@@ -5,6 +5,8 @@ import { User } from "./entities/User";
 import { Archive } from "./entities/Archive";
 import { Config } from "./entities/Config";
 import { GameUser } from "./entities/GameUser";
+import { Leaderboard } from "./entities/Leaderboard";
+import { LeaderboardEntry } from "./entities/LeaderboardEntry";
 import { DB_TYPE, MONGO_URL, MYSQL_CONFIG } from "./config";
 
 export const isMongo = DB_TYPE === "mongodb";
@@ -24,6 +26,9 @@ export const GameSchema = new EntitySchema<Game>({
         status: { type: "varchar", length: 50, default: "pending" },
         decommissionReason: { type: "text", nullable: true },
         rejectReason: { type: "text", nullable: true },
+        signSecret: { type: "varchar", length: 255, nullable: true },
+        minScore: { type: "double", nullable: true },
+        maxScore: { type: "double", nullable: true },
         createBy: { type: "varchar", length: 255 },
         createdAt: { type: isMongo ? "date" : "datetime", createDate: true },
         updatedAt: { type: isMongo ? "date" : "datetime", updateDate: true }
@@ -97,13 +102,52 @@ export const ConfigSchema = new EntitySchema<Config>({
     ]
 });
 
+export const LeaderboardSchema = new EntitySchema<Leaderboard>({
+    target: Leaderboard,
+    name: "Leaderboard",
+    columns: {
+        id: (isMongo
+            ? { type: "int", objectId: true, primary: true }
+            : { type: "int", primary: true, generated: true }) as any,
+        gameKey: { type: "varchar", length: 255 },
+        board: { type: "varchar", length: 32 },
+        hidden: { type: "boolean", default: false },
+        createdAt: { type: isMongo ? "date" : "datetime", createDate: true },
+        updatedAt: { type: isMongo ? "date" : "datetime", updateDate: true }
+    },
+    indices: [
+        { name: "IDX_leaderboard_game_board", unique: true, columns: ["gameKey", "board"] }
+    ]
+});
+
+export const LeaderboardEntrySchema = new EntitySchema<LeaderboardEntry>({
+    target: LeaderboardEntry,
+    name: "LeaderboardEntry",
+    columns: {
+        id: (isMongo
+            ? { type: "int", objectId: true, primary: true }
+            : { type: "int", primary: true, generated: true }) as any,
+        gameKey: { type: "varchar", length: 255 },
+        board: { type: "varchar", length: 32 },
+        userId: { type: "varchar", length: 255 },
+        score: { type: "double" },
+        metadata: { type: "varchar", length: 512, nullable: true },
+        achievedAt: { type: isMongo ? "date" : "datetime" },
+        updatedAt: { type: isMongo ? "date" : "datetime", updateDate: true }
+    },
+    indices: [
+        { name: "IDX_leaderboard_entry_game_board_user", unique: true, columns: ["gameKey", "board", "userId"] },
+        { name: "IDX_leaderboard_entry_game_board_score", columns: ["gameKey", "board", "score", "achievedAt"] }
+    ]
+});
+
 export const AppDataSource: DataSource = isMongo
     ? new DataSource({
         type: "mongodb",
         url: MONGO_URL,
         synchronize: true,
         logging: false,
-        entities: [GameSchema, UserSchema, ArchiveSchema, ConfigSchema, GameUserSchema],
+        entities: [GameSchema, UserSchema, ArchiveSchema, ConfigSchema, GameUserSchema, LeaderboardSchema, LeaderboardEntrySchema],
         migrations: [],
         subscribers: [],
     })
@@ -113,7 +157,7 @@ export const AppDataSource: DataSource = isMongo
         ...(process.env.MYSQL_URL ? { url: process.env.MYSQL_URL } : MYSQL_CONFIG),
         synchronize: true,
         logging: false,
-        entities: [GameSchema, UserSchema, ArchiveSchema, ConfigSchema, GameUserSchema],
+        entities: [GameSchema, UserSchema, ArchiveSchema, ConfigSchema, GameUserSchema, LeaderboardSchema, LeaderboardEntrySchema],
         migrations: [],
         subscribers: [],
     });

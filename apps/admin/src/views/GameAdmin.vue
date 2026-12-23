@@ -43,6 +43,31 @@
               placeholder="允许访问的域名，多个用逗号分隔"
             />
           </el-descriptions-item>
+          <el-descriptions-item label="分数下限（可选）">
+            <el-input
+              v-model="configForm.minScore"
+              placeholder="留空则不限制，默认 -1e12"
+            />
+          </el-descriptions-item>
+          <el-descriptions-item label="分数上限（可选）">
+            <el-input
+              v-model="configForm.maxScore"
+              placeholder="留空则不限制，默认 1e12"
+            />
+          </el-descriptions-item>
+          <el-descriptions-item label="签名密钥" :span="2">
+            <div class="secret-row">
+              <el-input v-model="signSecret" readonly />
+              <el-button type="primary" plain @click="copySignSecret">
+                <Icon icon="mdi:content-copy" class="mr-1" />
+                复制
+              </el-button>
+              <el-button type="danger" plain @click="handleResetSignSecret">
+                <Icon icon="mdi:refresh" class="mr-1" />
+                重置
+              </el-button>
+            </div>
+          </el-descriptions-item>
         </el-descriptions>
         <div class="mt-4 text-right">
           <el-button type="primary" @click="saveConfig">
@@ -52,6 +77,15 @@
         </div>
       </div>
       <el-empty v-else description="请先选择一个游戏" />
+    </el-card>
+
+    <el-card v-if="selectedGameKey" class="mt-4">
+      <template #header>
+        <div class="card-header">
+          <span>排行榜管理</span>
+        </div>
+      </template>
+      <LeaderboardManager :game-key="selectedGameKey" />
     </el-card>
 
     <el-card v-if="selectedGameKey" class="mt-4">
@@ -154,8 +188,10 @@ import {
   getGameUsers,
   updateGameConfig,
   getGameUserArchive,
+  resetGameSignSecret,
 } from "../api/game";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
+import LeaderboardManager from "../components/LeaderboardManager.vue";
 
 const games = ref<any[]>([]);
 const selectedGameKey = ref("");
@@ -166,7 +202,10 @@ const gameUsers = ref<any[]>([]);
 const configForm = ref({
   loginCallbackPath: "",
   domainWhitelist: "",
+  minScore: "",
+  maxScore: "",
 });
+const signSecret = ref("");
 
 const archiveDialogVisible = ref(false);
 const currentArchive = ref<any>(null);
@@ -204,22 +243,83 @@ async function fetchGameData() {
       configForm.value.domainWhitelist = (
         selectedGame.value.domainWhitelist || []
       ).join(", ");
+      configForm.value.minScore =
+        selectedGame.value.minScore === null ||
+        selectedGame.value.minScore === undefined
+          ? ""
+          : String(selectedGame.value.minScore);
+      configForm.value.maxScore =
+        selectedGame.value.maxScore === null ||
+        selectedGame.value.maxScore === undefined
+          ? ""
+          : String(selectedGame.value.maxScore);
+      signSecret.value = selectedGame.value.signSecret || "";
     }
   } catch (err) {}
 }
 
+function parseScoreLimit(value: string): number | null {
+  const trimmed = String(value ?? "").trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num)) {
+    throw new Error("分数限制必须是数字");
+  }
+  return num;
+}
+
 async function saveConfig() {
   try {
+    const minScore = parseScoreLimit(configForm.value.minScore);
+    const maxScore = parseScoreLimit(configForm.value.maxScore);
     await updateGameConfig(selectedGameKey.value, {
       loginCallbackPath: configForm.value.loginCallbackPath,
       domainWhitelist: configForm.value.domainWhitelist
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean),
+      minScore,
+      maxScore,
     });
     ElMessage.success("配置已保存");
     await fetchGames(); // 刷新游戏列表数据
-  } catch (err) {}
+  } catch (err: any) {
+    if (err?.message === "分数限制必须是数字") {
+      ElMessage.error(err.message);
+    }
+  }
+}
+
+function copySignSecret() {
+  if (!signSecret.value) return;
+  navigator.clipboard
+    .writeText(signSecret.value)
+    .then(() => ElMessage.success("签名密钥已复制到剪贴板"))
+    .catch(() => ElMessage.error("复制失败"));
+}
+
+async function handleResetSignSecret() {
+  try {
+    await ElMessageBox.confirm(
+      "重置后旧密钥立即失效，需要同步更新游戏代码中的签名密钥，确认继续吗？",
+      "重置签名密钥",
+      {
+        confirmButtonText: "确认重置",
+        cancelButtonText: "取消",
+        type: "warning",
+      }
+    );
+    const res = await resetGameSignSecret(selectedGameKey.value);
+    signSecret.value = res.signSecret;
+    if (selectedGame.value) {
+      selectedGame.value.signSecret = res.signSecret;
+    }
+    ElMessage.success("签名密钥已重置");
+  } catch (err) {
+    if (err !== "cancel") {
+      // 请求错误已由 http 拦截器提示
+    }
+  }
 }
 
 async function viewArchive(userId: string) {
@@ -312,5 +412,10 @@ function formatTime(time: string) {
 }
 .mt-4 {
   margin-top: 20px;
+}
+.secret-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
 }
 </style>
