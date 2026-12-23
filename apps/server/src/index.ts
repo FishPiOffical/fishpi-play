@@ -18,18 +18,6 @@ app.use(cors());
 app.use(express.json({ limit: "5mb" }));
 app.use(responseHandler);
 
-// 强制 HTTPS（本地开发地址豁免）
-app.use((req: any, res: any, next: any) => {
-    const host = (req.headers.host || '').split(':')[0].toLowerCase();
-    const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '::1';
-    const forwarded = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
-    const protocol = forwarded || req.protocol;
-    if (!isLocal && protocol !== 'https') {
-        return res.status(403).error("HTTPS required");
-    }
-    next();
-});
-
 app.get("/api/status", (req, res) => {
     res.json({ configured: IS_CONFIGURED });
 });
